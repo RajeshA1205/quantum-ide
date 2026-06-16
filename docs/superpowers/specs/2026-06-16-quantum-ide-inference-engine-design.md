@@ -61,7 +61,7 @@ it without touching internals.
 | Decision | Choice | Rationale |
 |---|---|---|
 | Inference runtime | **MLX, model converted to MLX 4-bit** | Honors the GPU-optimization goal; best Apple-silicon GPU utilization; unified-memory native. MLX **cannot run GGUF natively**, so conversion is required (§7). |
-| Memory posture | **Dedicate the machine to the model** | User closes heavy apps; budget for Q4 (default), with 5/6-bit as a tunable. Governor raises the Metal wired limit so the GPU can use most of unified memory. |
+| Memory posture | **Dedicate the machine, but hold ≥ ~3 GB slack** | User closes heavy apps, yet the budget targets a ~13 GB peak (not the 16 GB edge) via a hard context cap. Q4 default; 5/6-bit opt-in (spends the headroom). Governor raises the Metal wired limit so the GPU can use most of unified memory. |
 | v1 scope | **Inference engine first, headless** | Prove the hard part (12B + RLM in 16 GB) before building any shell. |
 | Engine language | **Python** | Home of `mlx`, `mlx-lm`, the RLM REPL, and the MCP Python SDK. |
 | Shell (future) | **Open; C++/Qt is lead candidate** | MLX's core is C++, so a C++ shell can embed the engine in-process (no IPC). Decided in a later phase. |
@@ -136,10 +136,11 @@ Each unit has one purpose, a defined interface, and is independently testable.
 ### 5.5 `governor`
 - **Does:** RAM monitoring; sets MLX wired/cache limits (`mx.set_wired_limit`,
   `mx.set_cache_limit`, `iogpu.wired_limit_mb`) so the GPU can use most of unified memory;
-  enforces the budget policy; OOM back-pressure (pre-flight token-budget check; reduce
-  recursion fan-out / reject before OOM rather than crash).
+  enforces the **hard context cap** and budget policy; OOM back-pressure (pre-flight
+  token-budget check; reduce recursion fan-out / reject before OOM rather than crash) so the
+  ~13 GB peak / ≥ ~3 GB headroom target (§6) holds.
 - **Interface:** `admit(request) -> ok | reject`, `current_budget() -> Budget`,
-  `apply_mlx_limits()`.
+  `context_cap() -> int`, `apply_mlx_limits()`.
 - **Depends on:** mach VM stats, `mlx.core`.
 
 ### 5.6 `conversion`
@@ -166,14 +167,20 @@ Each unit has one purpose, a defined interface, and is independently testable.
 |---|---|
 | macOS + essentials | ~3.5 GB |
 | Gemma-12B MLX 4-bit weights | ~6.7 GB |
-| KV cache (root stays small via RLM) | ~1–2 GB |
-| Python + REPL sandbox + engine | ~1.5 GB |
-| Headroom / OOM guard | ~1.5 GB |
-| **Total** | **~14.2–15.2 GB** |
+| KV cache — **hard context cap** (root small via RLM) | ~0.6–1.0 GB |
+| Python + REPL sandbox + engine | ~1.2 GB |
+| **Engine working set (model + KV + runtime)** | **~8.5–8.9 GB** |
+| **Peak total (incl. macOS)** | **~12.0–12.4 GB** |
+| **Designed headroom / OOM guard** | **~3.6–4.0 GB** |
 
-The Governor raises the Metal/MLX wired-memory limit so the GPU's working set isn't capped
-below the model size (default macOS caps GPU working set well under full unified memory).
-4-bit is the default; 5/6-bit is a tunable given the headroom in the dedicate posture.
+The budget is deliberately held to a **~13 GB peak with ≥ ~3 GB of slack** rather than running
+the machine to the edge. The key lever is a **hard context cap** on the KV cache (configurable;
+default tuned so the root window plus the one active sub-call window fit in ≤ ~1 GB). **RLM is
+what makes a hard cap safe** — the root model never needs the full input resident, so capping
+its context doesn't cap effective context. The Governor still raises the Metal/MLX
+wired-memory limit so the GPU's working set isn't capped below the model size (default macOS
+caps GPU working set well under full unified memory). 4-bit remains the default; 5/6-bit is
+available but **consumes the designed headroom**, so it's opt-in rather than recommended.
 
 ---
 
@@ -219,8 +226,9 @@ v1 is successful only if **both** pass:
    **larger than the model's raw context window**, and **beats a single vanilla call** that
    fails or degrades on the same input.
 2. **Resource gate:** Under load, the engine sustains a perf/RAM target — **peak RSS stays
-   within the §6 budget (≤ ~15 GB, no swap-thrash)** and **decode throughput meets a floor**
-   (target ≥ ~12 tok/s; to be confirmed empirically on M4 during `evals`).
+   within the §6 budget (≤ ~13 GB, leaving ≥ ~3 GB headroom, no swap)** and **decode
+   throughput meets a floor** (target ≥ ~12 tok/s; to be confirmed empirically on M4 during
+   `evals`).
 
 (The exact tok/s floor is finalized after the first `model_runtime` benchmark; the gate is the
 mechanism, the number is calibrated to measured M4 4-bit 12B performance.)
