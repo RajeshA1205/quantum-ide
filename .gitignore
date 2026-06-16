@@ -1,0 +1,17 @@
+# Local Claude Code config
+.claude/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Model artifacts (large; produced by the conversion pipeline)
+models/
+*.gguf
+*.safetensors
+
+# OS
+.DS_Store
