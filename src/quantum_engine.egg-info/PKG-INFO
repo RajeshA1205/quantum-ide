@@ -1,0 +1,12 @@
+Metadata-Version: 2.4
+Name: quantum-engine
+Version: 0.1.0
+Requires-Python: >=3.11
+License-File: LICENSE
+Requires-Dist: mlx>=0.18
+Requires-Dist: mlx-lm>=0.18
+Requires-Dist: psutil>=5.9
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0; extra == "dev"
+Requires-Dist: ruff>=0.5; extra == "dev"
+Dynamic: license-file
